@@ -41,6 +41,8 @@ pub fn shoot(
     if !mouse.pressed(MouseButton::Left) {
         return;
     }
+    // Requires `FireFlash` on every player entity: it doubles as the fire
+    // flash target — a spawn site missing it would silently stop firing.
     for (facing, transform, mut cooldown, mut flash) in &mut players {
         if cooldown.remaining > 0.0 {
             continue;

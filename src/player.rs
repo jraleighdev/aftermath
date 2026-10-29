@@ -52,6 +52,9 @@ pub const WALK_FRAME_SECS: f32 = 0.2;
 /// Seconds the firing flash stays bright.
 pub const FLASH_SECS: f32 = 0.1;
 
+/// Bright multiplicative tint while firing (above 1.0 brightens the dark art).
+pub const FLASH_TINT: Color = Color::srgb(2.0, 2.0, 1.7);
+
 /// Repeats every walk frame; ticked only while moving.
 #[derive(Component, Deref, DerefMut)]
 pub struct WalkTimer(pub Timer);
@@ -62,12 +65,12 @@ pub fn animate(
     keys: Res<ButtonInput<KeyCode>>,
     player: Single<(&PlayerFacing, &mut FireFlash, &mut Sprite, &mut WalkTimer), With<Player>>,
 ) {
+    // Deref through `into_inner`: `&mut*` copy-out is a move error.
     let (facing, mut flash, mut sprite, mut walk_timer) = player.into_inner();
 
     flash.remaining = (flash.remaining - time.delta_secs()).max(0.0);
     sprite.color = if flash.remaining > 0.0 {
-        // Above 1.0 brightens the dark art; base art multiplies by WHITE.
-        Color::srgb(2.0, 2.0, 1.7)
+        FLASH_TINT
     } else {
         Color::WHITE
     };
@@ -78,9 +81,10 @@ pub fn animate(
     let base = base_index(facing.facing);
     if MOVEMENT_KEYS.iter().any(|k| keys.pressed(*k)) {
         walk_timer.tick(time.delta());
-        atlas.index = if walk_timer.just_finished() && atlas.index == base {
+        let just_walked = walk_timer.just_finished();
+        atlas.index = if just_walked && atlas.index == base {
             base + 1
-        } else if walk_timer.just_finished() {
+        } else if just_walked {
             base
         } else {
             atlas.index
@@ -148,6 +152,7 @@ pub fn update_facing(
         return;
     };
     let offset = cursor_world - player.1.translation.xy();
+    let prev_facing = player.0.facing;
     // Viewport Y grows downward but world Y grows upward.
     player.0.facing = if offset.abs().y >= offset.abs().x {
         if offset.y < 0.0 {
@@ -161,11 +166,18 @@ pub fn update_facing(
     player.0.aim = offset.normalize_or_zero();
     if let Some(sheet) = sprites {
         let base = base_index(player.0.facing);
-        player.2.image = sheet.image.clone();
-        if let Some(atlas) = &mut player.2.texture_atlas {
-            atlas.index = base;
+        let flipped = matches!(player.0.facing, Facing::Side) && offset.x < 0.0;
+        // Only touch the sprite when the facing pair changed: `animate`
+        // owns the walk frame's parity between toggles.
+        let pair_changed = player.0.facing != prev_facing
+            || player.2.flip_x != flipped;
+        if pair_changed {
+            player.2.image = sheet.image.clone();
+            player.2.flip_x = flipped;
+            if let Some(atlas) = &mut player.2.texture_atlas {
+                atlas.index = base;
+            }
         }
-        player.2.flip_x = matches!(player.0.facing, Facing::Side) && offset.x < 0.0;
     }
 }
 
@@ -425,8 +437,8 @@ mod tests {
     }
 
     #[test]
-    fn firing_sets_the_flash() {
-        // (declared here to reference the const; asserted in shoot.rs tests)
+    fn flash_secs_is_shorter_than_a_walk_frame() {
+        // Real flash behavior asserted in shoot.rs `firing_starts_the_flash`.
         assert!(FLASH_SECS < WALK_FRAME_SECS && FLASH_SECS > 0.0);
     }
 
@@ -451,6 +463,31 @@ mod tests {
         world.get_mut::<FireFlash>(player).unwrap().remaining = FLASH_SECS;
         run_animate(&mut world);
         assert_ne!(world.get::<Sprite>(player).unwrap().color, Color::WHITE);
+    }
+
+    #[test]
+    fn walk_survives_facing_updates() {
+        // Steady state, ~12 frames at 60fps: update_facing runs every
+        // frame; only the walk toggle may change the frame.
+        let (mut world, player) = aim_world(Some(Vec2::new(400.0, 500.0)));
+        insert_sprites(&mut world);
+        world
+            .entity_mut(player)
+            .insert((
+                FireFlash::default(),
+                WalkTimer(Timer::from_seconds(WALK_FRAME_SECS, TimerMode::Repeating)),
+            ));
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems((update_facing, animate).chain());
+        for _ in 0..13 {
+            world
+                .resource_mut::<Time<()>>()
+                .advance_by(Duration::from_secs_f32(1.0 / 60.0));
+            schedule.run(&mut world);
+        }
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down) + 1);
     }
 
     #[test]
