@@ -54,12 +54,28 @@ pub struct PlayerFacing {
     pub aim: Vec2,
 }
 
-/// The three loaded player sprites, one per facing.
+/// Per-player remaining firing-flash time; set by `shoot`, decayed during play.
+#[derive(Component, Default)]
+pub struct FireFlash {
+    pub remaining: f32,
+}
+
+/// The player's spritesheet: one image, one grid layout, 16x16 cells
+/// ordered down0, down1, up0, up1, side0, side1.
 #[derive(Resource)]
-pub struct PlayerSprites {
-    pub down: Handle<Image>,
-    pub up: Handle<Image>,
-    pub side: Handle<Image>,
+pub struct PlayerSheet {
+    pub image: Handle<Image>,
+    pub layout: Handle<TextureAtlasLayout>,
+    pub tile: Vec2,
+}
+
+/// First cell of a facing's 2-frame walk pair on the sheet.
+pub fn base_index(facing: Facing) -> usize {
+    match facing {
+        Facing::Down => 0,
+        Facing::Up => 2,
+        Facing::Side => 4,
+    }
 }
 
 /// Quantizes mouse aim to a facing: the dominant axis of the
@@ -67,7 +83,7 @@ pub struct PlayerSprites {
 /// aim direction and swaps the player's sprite/flip to match.
 pub fn update_facing(
     mut player: Single<(&mut PlayerFacing, &Transform, &mut Sprite), With<Player>>,
-    sprites: Option<Res<PlayerSprites>>,
+    sprites: Option<Res<PlayerSheet>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
 ) {
@@ -90,14 +106,13 @@ pub fn update_facing(
         Facing::Side
     };
     player.0.aim = offset.normalize_or_zero();
-    if let Some(sprites) = sprites {
-        let (image, flip_x) = match (player.0.facing, offset.x < 0.0) {
-            (Facing::Down, _) => (sprites.down.clone(), false),
-            (Facing::Up, _) => (sprites.up.clone(), false),
-            (Facing::Side, left) => (sprites.side.clone(), left),
-        };
-        player.2.image = image;
-        player.2.flip_x = flip_x;
+    if let Some(sheet) = sprites {
+        let base = base_index(player.0.facing);
+        player.2.image = sheet.image.clone();
+        if let Some(atlas) = &mut player.2.texture_atlas {
+            atlas.index = base;
+        }
+        player.2.flip_x = matches!(player.0.facing, Facing::Side) && offset.x < 0.0;
     }
 }
 
@@ -156,7 +171,15 @@ mod tests {
                 scale_factor: 1.0,
             });
         let player = world
-            .spawn((Player, PlayerFacing::default(), Transform::default(), Sprite::default()))
+            .spawn((
+                Player,
+                PlayerFacing::default(),
+                Transform::default(),
+                Sprite::from_atlas_image(
+                    Handle::<Image>::default(),
+                    TextureAtlas { layout: Handle::default(), index: 9 },
+                ),
+            ))
             .id();
         (world, player)
     }
@@ -219,18 +242,19 @@ mod tests {
         assert_eq!(world.get::<PlayerFacing>(player).unwrap().facing, Facing::Up);
     }
 
-    /// Distinct dummy image handles for sprite-swap assertions.
+    /// Distinct dummy atlas handles for sprite-swap assertions.
     fn insert_sprites(world: &mut World) {
         world.init_resource::<Assets<Image>>();
-        let sprites = {
+        world.init_resource::<Assets<TextureAtlasLayout>>();
+        let sheet = {
             let mut images = world.resource_mut::<Assets<Image>>();
-            PlayerSprites {
-                down: images.add(Image::default()),
-                up: images.add(Image::default()),
-                side: images.add(Image::default()),
-            }
+            let image = images.add(Image::default());
+            let layout = world
+                .resource_mut::<Assets<TextureAtlasLayout>>()
+                .add(TextureAtlasLayout::from_grid(UVec2::splat(16), 6, 1, None, None));
+            PlayerSheet { image, layout, tile: Vec2::splat(16.0) }
         };
-        world.insert_resource(sprites);
+        world.insert_resource(sheet);
     }
 
     #[test]
@@ -256,9 +280,8 @@ mod tests {
         let (mut world, player) = aim_world(Some(Vec2::new(400.0, 100.0)));
         insert_sprites(&mut world);
         run_aim(&mut world);
-        let sprites = world.resource::<PlayerSprites>();
         let sprite = world.get::<Sprite>(player).unwrap();
-        assert_eq!(sprite.image.id(), sprites.up.id());
+        assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, base_index(Facing::Up));
     }
 
     #[test]
@@ -266,9 +289,15 @@ mod tests {
         let (mut world, player) = aim_world(Some(Vec2::new(400.0, 500.0)));
         insert_sprites(&mut world);
         run_aim(&mut world);
-        let sprites = world.resource::<PlayerSprites>();
         let sprite = world.get::<Sprite>(player).unwrap();
-        assert_eq!(sprite.image.id(), sprites.down.id());
+        assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, base_index(Facing::Down));
+    }
+
+    #[test]
+    fn base_index_maps_facings_to_sheet_cells() {
+        assert_eq!(base_index(Facing::Down), 0);
+        assert_eq!(base_index(Facing::Up), 2);
+        assert_eq!(base_index(Facing::Side), 4);
     }
 
     #[test]
