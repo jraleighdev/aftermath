@@ -7,7 +7,7 @@ mod enemies;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Aftermath".into(),
                 ..default()
@@ -19,25 +19,25 @@ fn main() {
         .add_systems(Update, (shoot::cool_down, shoot::shoot).chain())
         .add_systems(Update, (shoot::move_bullets, shoot::despawn_offscreen, shoot::collide))
         .add_systems(Update, player::movement)
-        .add_systems(Update, player::update_facing)
+        .add_systems(Update, (player::update_facing, player::animate).chain())
         .run();
 }
 
-fn setup(mut commands: Commands, assets: Res<AssetServer>) {
-    let down = assets.load("sprites/player_down.png");
-    let up = assets.load("sprites/player_up.png");
-    let side = assets.load("sprites/player_side.png");
+fn setup(mut commands: Commands, assets: Res<AssetServer>, mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>) {
+    let image = assets.load("sprites/player.png");
+    let layout =
+        atlas_layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(16), 6, 1, None, None));
     commands.spawn(Camera2d);
-    commands.insert_resource(player::PlayerSprites {
-        down: down.clone(),
-        up,
-        side: side.clone(),
+    commands.insert_resource(player::PlayerSheet {
+        image: image.clone(),
     });
     commands.spawn((
         player::Player,
         shoot::ShotCooldown { remaining: 0.0 },
         player::PlayerFacing::default(),
-        Sprite::from_image(down),
+        player::FireFlash { remaining: 0.0 },
+        player::WalkTimer(Timer::from_seconds(player::WALK_FRAME_SECS, TimerMode::Repeating)),
+        Sprite::from_atlas_image(image, TextureAtlas { layout, index: 0 }),
         Transform::from_scale(Vec3::splat(6.0)),
     ));
 }

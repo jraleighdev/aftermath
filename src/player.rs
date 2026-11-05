@@ -46,6 +46,66 @@ pub enum Facing {
     Side,
 }
 
+/// Seconds each walk frame shows.
+pub const WALK_FRAME_SECS: f32 = 0.2;
+
+/// Seconds the firing flash stays bright.
+pub const FLASH_SECS: f32 = 0.1;
+
+/// Bright multiplicative tint while firing (above 1.0 brightens the dark art).
+pub const FLASH_TINT: Color = Color::srgb(2.0, 2.0, 1.7);
+
+/// Repeats every walk frame; ticked only while moving.
+#[derive(Component, Deref, DerefMut)]
+pub struct WalkTimer(pub Timer);
+
+/// Walk-cycle frame selection + firing-flash rendering + flash decay.
+pub fn animate(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    player: Single<(&PlayerFacing, &mut FireFlash, &mut Sprite, &mut WalkTimer), With<Player>>,
+) {
+    // Deref through `into_inner`: `&mut*` copy-out is a move error.
+    let (facing, mut flash, mut sprite, mut walk_timer) = player.into_inner();
+
+    flash.remaining = (flash.remaining - time.delta_secs()).max(0.0);
+    sprite.color = if flash.remaining > 0.0 {
+        FLASH_TINT
+    } else {
+        Color::WHITE
+    };
+
+    let Some(atlas) = &mut sprite.texture_atlas else {
+        return;
+    };
+    let base = base_index(facing.facing);
+    if MOVEMENT_KEYS.iter().any(|k| keys.pressed(*k)) {
+        walk_timer.tick(time.delta());
+        let just_walked = walk_timer.just_finished();
+        atlas.index = if just_walked && atlas.index == base {
+            base + 1
+        } else if just_walked {
+            base
+        } else {
+            atlas.index
+        };
+    } else {
+        atlas.index = base;
+    }
+}
+
+/// Every key `movement` moves with; shared so walking animates iff it moves.
+const MOVEMENT_KEYS: [KeyCode; 8] = [
+    KeyCode::KeyA,
+    KeyCode::ArrowLeft,
+    KeyCode::KeyD,
+    KeyCode::ArrowRight,
+    KeyCode::KeyW,
+    KeyCode::ArrowUp,
+    KeyCode::KeyS,
+    KeyCode::ArrowDown,
+];
+
 /// Component holding the player's current facing and world-space aim
 /// direction (toward the cursor), kept for shooting.
 #[derive(Component, Default)]
@@ -54,12 +114,25 @@ pub struct PlayerFacing {
     pub aim: Vec2,
 }
 
-/// The three loaded player sprites, one per facing.
+/// Per-player remaining firing-flash time; set by `shoot`, decayed during play.
+#[derive(Component, Default)]
+pub struct FireFlash {
+    pub remaining: f32,
+}
+
+/// The player's spritesheet image; walk pairs at cells via `base_index`.
 #[derive(Resource)]
-pub struct PlayerSprites {
-    pub down: Handle<Image>,
-    pub up: Handle<Image>,
-    pub side: Handle<Image>,
+pub struct PlayerSheet {
+    pub image: Handle<Image>,
+}
+
+/// First cell of a facing's 2-frame walk pair on the sheet.
+pub fn base_index(facing: Facing) -> usize {
+    match facing {
+        Facing::Down => 0,
+        Facing::Up => 2,
+        Facing::Side => 4,
+    }
 }
 
 /// Quantizes mouse aim to a facing: the dominant axis of the
@@ -67,7 +140,7 @@ pub struct PlayerSprites {
 /// aim direction and swaps the player's sprite/flip to match.
 pub fn update_facing(
     mut player: Single<(&mut PlayerFacing, &Transform, &mut Sprite), With<Player>>,
-    sprites: Option<Res<PlayerSprites>>,
+    sprites: Option<Res<PlayerSheet>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     window: Single<&Window>,
 ) {
@@ -79,6 +152,7 @@ pub fn update_facing(
         return;
     };
     let offset = cursor_world - player.1.translation.xy();
+    let prev_facing = player.0.facing;
     // Viewport Y grows downward but world Y grows upward.
     player.0.facing = if offset.abs().y >= offset.abs().x {
         if offset.y < 0.0 {
@@ -90,14 +164,20 @@ pub fn update_facing(
         Facing::Side
     };
     player.0.aim = offset.normalize_or_zero();
-    if let Some(sprites) = sprites {
-        let (image, flip_x) = match (player.0.facing, offset.x < 0.0) {
-            (Facing::Down, _) => (sprites.down.clone(), false),
-            (Facing::Up, _) => (sprites.up.clone(), false),
-            (Facing::Side, left) => (sprites.side.clone(), left),
-        };
-        player.2.image = image;
-        player.2.flip_x = flip_x;
+    if let Some(sheet) = sprites {
+        let base = base_index(player.0.facing);
+        let flipped = matches!(player.0.facing, Facing::Side) && offset.x < 0.0;
+        // Only touch the sprite when the facing pair changed: `animate`
+        // owns the walk frame's parity between toggles.
+        let pair_changed = player.0.facing != prev_facing
+            || player.2.flip_x != flipped;
+        if pair_changed {
+            player.2.image = sheet.image.clone();
+            player.2.flip_x = flipped;
+            if let Some(atlas) = &mut player.2.texture_atlas {
+                atlas.index = base;
+            }
+        }
     }
 }
 
@@ -155,8 +235,17 @@ mod tests {
                 physical_size: UVec2::new(800, 600),
                 scale_factor: 1.0,
             });
+        world.init_resource::<ButtonInput<KeyCode>>();
         let player = world
-            .spawn((Player, PlayerFacing::default(), Transform::default(), Sprite::default()))
+            .spawn((
+                Player,
+                PlayerFacing::default(),
+                Transform::default(),
+                Sprite::from_atlas_image(
+                    Handle::<Image>::default(),
+                    TextureAtlas { layout: Handle::default(), index: 0 },
+                ),
+            ))
             .id();
         (world, player)
     }
@@ -219,18 +308,15 @@ mod tests {
         assert_eq!(world.get::<PlayerFacing>(player).unwrap().facing, Facing::Up);
     }
 
-    /// Distinct dummy image handles for sprite-swap assertions.
+    /// Distinct dummy atlas handles for sprite-swap assertions.
     fn insert_sprites(world: &mut World) {
         world.init_resource::<Assets<Image>>();
-        let sprites = {
+        world.init_resource::<Assets<TextureAtlasLayout>>();
+        let sheet = {
             let mut images = world.resource_mut::<Assets<Image>>();
-            PlayerSprites {
-                down: images.add(Image::default()),
-                up: images.add(Image::default()),
-                side: images.add(Image::default()),
-            }
+            PlayerSheet { image: images.add(Image::default()) }
         };
-        world.insert_resource(sprites);
+        world.insert_resource(sheet);
     }
 
     #[test]
@@ -256,9 +342,8 @@ mod tests {
         let (mut world, player) = aim_world(Some(Vec2::new(400.0, 100.0)));
         insert_sprites(&mut world);
         run_aim(&mut world);
-        let sprites = world.resource::<PlayerSprites>();
         let sprite = world.get::<Sprite>(player).unwrap();
-        assert_eq!(sprite.image.id(), sprites.up.id());
+        assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, base_index(Facing::Up));
     }
 
     #[test]
@@ -266,9 +351,168 @@ mod tests {
         let (mut world, player) = aim_world(Some(Vec2::new(400.0, 500.0)));
         insert_sprites(&mut world);
         run_aim(&mut world);
-        let sprites = world.resource::<PlayerSprites>();
         let sprite = world.get::<Sprite>(player).unwrap();
-        assert_eq!(sprite.image.id(), sprites.down.id());
+        assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, base_index(Facing::Down));
+    }
+
+    #[test]
+    fn base_index_maps_facings_to_sheet_cells() {
+        assert_eq!(base_index(Facing::Down), 0);
+        assert_eq!(base_index(Facing::Up), 2);
+        assert_eq!(base_index(Facing::Side), 4);
+    }
+
+    /// World with a stopped clock, the given keys held, and one player at
+    /// the origin facing Down with `WalkTimer`/`FireFlash` ready.
+    fn animate_world(pressed_keys: &[KeyCode]) -> (World, Entity) {
+        let mut world = World::default();
+        world.insert_resource(Time::<()>::default());
+
+        let mut keys = ButtonInput::<KeyCode>::default();
+        for key in pressed_keys {
+            keys.press(*key);
+        }
+        world.insert_resource(keys);
+
+        let player = world
+            .spawn((
+                Player,
+                PlayerFacing::default(),
+                FireFlash::default(),
+                WalkTimer(Timer::from_seconds(WALK_FRAME_SECS, TimerMode::Repeating)),
+                Sprite::from_atlas_image(
+                    Handle::<Image>::default(),
+                    TextureAtlas { layout: Handle::default(), index: 0 },
+                ),
+            ))
+            .id();
+        (world, player)
+    }
+
+    fn run_animate(world: &mut World) {
+        let mut schedule = Schedule::default();
+        schedule.add_systems(animate);
+        schedule.run(world);
+    }
+
+    fn atlas_index(world: &World, player: Entity) -> usize {
+        world.get::<Sprite>(player).unwrap().texture_atlas.as_ref().unwrap().index
+    }
+
+    #[test]
+    fn fresh_player_shows_frame_zero() {
+        let (mut world, player) = animate_world(&[]);
+        run_animate(&mut world);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down));
+    }
+
+    #[test]
+    fn walk_frames_alternate_while_moving() {
+        let (mut world, player) = animate_world(&[KeyCode::KeyD]);
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(WALK_FRAME_SECS));
+        run_animate(&mut world);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down) + 1);
+
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(WALK_FRAME_SECS));
+        run_animate(&mut world);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down));
+    }
+
+    #[test]
+    fn stops_animating_when_keys_released() {
+        let (mut world, player) = animate_world(&[KeyCode::KeyD]);
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(WALK_FRAME_SECS));
+        run_animate(&mut world);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down) + 1);
+
+        world.resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyD);
+        run_animate(&mut world);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down));
+    }
+
+    #[test]
+    fn flash_secs_is_shorter_than_a_walk_frame() {
+        // Real flash behavior asserted in shoot.rs `firing_starts_the_flash`.
+        assert!(FLASH_SECS < WALK_FRAME_SECS && FLASH_SECS > 0.0);
+    }
+
+    #[test]
+    fn flash_clears_while_walking() {
+        let (mut world, player) = animate_world(&[KeyCode::KeyD]);
+        world.get_mut::<FireFlash>(player).unwrap().remaining = FLASH_SECS;
+
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(WALK_FRAME_SECS));
+        run_animate(&mut world);
+
+        let sprite = world.get::<Sprite>(player).unwrap();
+        assert_eq!(sprite.color, Color::WHITE);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down) + 1);
+    }
+
+    #[test]
+    fn flashing_tints_the_sprite() {
+        let (mut world, player) = animate_world(&[]);
+        world.get_mut::<FireFlash>(player).unwrap().remaining = FLASH_SECS;
+        run_animate(&mut world);
+        assert_ne!(world.get::<Sprite>(player).unwrap().color, Color::WHITE);
+    }
+
+    #[test]
+    fn walk_survives_facing_updates() {
+        // Steady state, ~12 frames at 60fps: update_facing runs every
+        // frame; only the walk toggle may change the frame.
+        let (mut world, player) = aim_world(Some(Vec2::new(400.0, 500.0)));
+        insert_sprites(&mut world);
+        world
+            .entity_mut(player)
+            .insert((
+                FireFlash::default(),
+                WalkTimer(Timer::from_seconds(WALK_FRAME_SECS, TimerMode::Repeating)),
+            ));
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems((update_facing, animate).chain());
+        for _ in 0..13 {
+            world
+                .resource_mut::<Time<()>>()
+                .advance_by(Duration::from_secs_f32(1.0 / 60.0));
+            schedule.run(&mut world);
+        }
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Down) + 1);
+    }
+
+    #[test]
+    fn flip_x_survives_frame_swap() {
+        let (mut world, player) = aim_world(Some(Vec2::new(200.0, 300.0)));
+        insert_sprites(&mut world);
+        world
+            .entity_mut(player)
+            .insert((
+                FireFlash::default(),
+                WalkTimer(Timer::from_seconds(WALK_FRAME_SECS, TimerMode::Repeating)),
+            ));
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+
+        // Real chain: facing update first, then the walk tick.
+        let mut schedule = Schedule::default();
+        schedule.add_systems((update_facing, animate).chain());
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(WALK_FRAME_SECS));
+        schedule.run(&mut world);
+
+        let sprite = world.get::<Sprite>(player).unwrap();
+        assert!(sprite.flip_x);
+        assert_eq!(atlas_index(&world, player), base_index(Facing::Side) + 1);
     }
 
     #[test]

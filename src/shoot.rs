@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::enemies::{Enemy, RADIUS as ENEMY_RADIUS};
-use crate::player::{Player, PlayerFacing};
+use crate::player::{FireFlash, FLASH_SECS, Player, PlayerFacing};
 /// A projectile: pixels per second it travels along its velocity.
 #[derive(Component)]
 pub struct Bullet {
@@ -35,13 +35,15 @@ pub fn cool_down(time: Res<Time>, mut cooldowns: Query<&mut ShotCooldown>) {
 /// once per `SHOT_COOLDOWN`.
 pub fn shoot(
     mouse: Res<ButtonInput<MouseButton>>,
-    mut players: Query<(&PlayerFacing, &Transform, &mut ShotCooldown), With<Player>>,
+    mut players: Query<(&PlayerFacing, &Transform, &mut ShotCooldown, &mut FireFlash), With<Player>>,
     mut commands: Commands,
 ) {
     if !mouse.pressed(MouseButton::Left) {
         return;
     }
-    for (facing, transform, mut cooldown) in &mut players {
+    // Requires `FireFlash` on every player entity: it doubles as the fire
+    // flash target — a spawn site missing it would silently stop firing.
+    for (facing, transform, mut cooldown, mut flash) in &mut players {
         if cooldown.remaining > 0.0 {
             continue;
         }
@@ -57,6 +59,7 @@ pub fn shoot(
             Sprite::from_color(Color::srgb(1.0, 0.2, 0.2), Vec2::new(12.0, 4.0)),
         ));
         cooldown.remaining = SHOT_COOLDOWN;
+        flash.remaining = FLASH_SECS;
     }
 }
 
@@ -116,7 +119,7 @@ pub fn despawn_offscreen(
 mod tests {
     use super::*;
     use crate::enemies::Enemy;
-    use crate::player::Facing;
+    use crate::player::{Facing, FireFlash, FLASH_SECS};
     use bevy::camera::RenderTargetInfo;
     use bevy::window::WindowResolution;
     use std::time::Duration;
@@ -195,6 +198,7 @@ mod tests {
             Player,
             ShotCooldown { remaining: 0.0 },
             PlayerFacing { facing: Facing::default(), aim },
+            FireFlash::default(),
             Transform::default(),
         ));
         world
@@ -252,6 +256,17 @@ mod tests {
         let mut world = shoot_world(true, Vec2::ZERO);
         run(&mut world, add_shoot);
         assert_eq!(bullet_count(&mut world), 0);
+    }
+
+    #[test]
+    fn firing_starts_the_flash() {
+        let mut world = shoot_world(true, Vec2::X);
+        run(&mut world, add_shoot);
+        let flash = world
+            .query::<&FireFlash>()
+            .single(&world)
+            .unwrap();
+        assert_eq!(flash.remaining, FLASH_SECS);
     }
 
     #[test]
