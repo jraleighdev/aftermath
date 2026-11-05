@@ -89,7 +89,9 @@ mod tests {
         world.insert_resource(time);
 
         world.spawn((Player, Transform::default()));
-        let enemy = world.spawn((Enemy, Transform::from_translation(pos.extend(0.0)))).id();
+        let enemy = world
+            .spawn((Enemy, Transform::from_translation(pos.extend(0.0))))
+            .id();
         (world, enemy)
     }
 
@@ -117,7 +119,9 @@ mod tests {
     fn enemies_stay_put_without_a_player() {
         let mut world = World::default();
         world.insert_resource(Time::<()>::default());
-        let enemy = world.spawn((Enemy, Transform::from_translation(Vec3::X))).id();
+        let enemy = world
+            .spawn((Enemy, Transform::from_translation(Vec3::X)))
+            .id();
 
         run(&mut world, add_chase);
         assert_eq!(world.get::<Transform>(enemy).unwrap().translation, Vec3::X);
