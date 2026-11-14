@@ -24,12 +24,19 @@ fn main() {
 }
 
 fn setup(mut commands: Commands, assets: Res<AssetServer>, mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>) {
-    let image = assets.load("sprites/player.png");
-    let layout =
+    let player_image = assets.load("sprites/player.png");
+    let player_layout =
         atlas_layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(16), 6, 1, None, None));
+    let rat_image = assets.load("sprites/rat.png");
+    let rat_layout =
+        atlas_layouts.add(TextureAtlasLayout::from_grid(UVec2::new(71, 58), 4, 4, None, None));
     commands.spawn(Camera2d);
     commands.insert_resource(player::PlayerSheet {
-        image: image.clone(),
+        image: player_image.clone(),
+    });
+    commands.insert_resource(enemies::RatSheet {
+        image: rat_image.clone(),
+        layout: rat_layout.clone(),
     });
     commands.spawn((
         player::Player,
@@ -37,7 +44,7 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>, mut atlas_layouts: Re
         player::PlayerFacing::default(),
         player::FireFlash { remaining: 0.0 },
         player::WalkTimer(Timer::from_seconds(player::WALK_FRAME_SECS, TimerMode::Repeating)),
-        Sprite::from_atlas_image(image, TextureAtlas { layout, index: 0 }),
+        Sprite::from_atlas_image(player_image, TextureAtlas { layout: player_layout, index: 0 }),
         Transform::from_scale(Vec3::splat(6.0)),
     ));
 }

@@ -20,6 +20,13 @@ pub const SPAWN_DISTANCE: f32 = 500.0;
 /// Contact shove speed in pixels per second, applied per frame of contact.
 pub const CONTACT_SPEED: f32 = 400.0;
 
+/// The rat's spritesheet image and its 4×4 grid layout.
+#[derive(Resource)]
+pub struct RatSheet {
+    pub image: Handle<Image>,
+    pub layout: Handle<TextureAtlasLayout>,
+}
+
 /// Moves every `Enemy` toward the player at `ENEMY_SPEED`.
 pub fn chase(
     time: Res<Time>,
@@ -54,6 +61,7 @@ pub fn shove_player(
 pub fn spawn_enemies(
     time: Res<Time>,
     player: Single<&Transform, With<Player>>,
+    sprites: Option<Res<RatSheet>>,
     mut commands: Commands,
     mut accumulator: Local<f32>,
     mut spawn_index: Local<u32>,
@@ -67,11 +75,23 @@ pub fn spawn_enemies(
     let angle = (*spawn_index % 64) as f32 * 2.399963;
     *spawn_index += 1;
     let offset = Vec2::from_angle(angle) * SPAWN_DISTANCE;
-    commands.spawn((
-        Enemy,
-        Transform::from_translation((player.translation.xy() + offset).extend(0.0)),
-        Sprite::from_color(Color::srgb(0.9, 0.3, 0.2), Vec2::splat(60.0)),
-    ));
+    let entity = commands
+        .spawn((
+            Enemy,
+            Transform::from_translation((player.translation.xy() + offset).extend(0.0)),
+        ))
+        .id();
+    // A missing sheet (no asset yet) spawns an invisible rat rather than
+    // panicking; the sheet-less headless tests rely on that.
+    if let Some(sheet) = sprites {
+        commands.entity(entity).insert(Sprite::from_atlas_image(
+            sheet.image.clone(),
+            TextureAtlas {
+                layout: sheet.layout.clone(),
+                index: 0,
+            },
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -240,5 +260,42 @@ mod tests {
             .unwrap();
         assert!(pos.length() >= SPAWN_DISTANCE);
         assert!(pos.length() <= 800.0); // near the 800px screen half-diagonal
+    }
+
+    /// Dummy `RatSheet` so sprite-stamping assertions don't need real art.
+    fn insert_rat_sheet(world: &mut World) {
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<TextureAtlasLayout>>();
+        let image = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let layout = world
+            .resource_mut::<Assets<TextureAtlasLayout>>()
+            .add(TextureAtlasLayout::from_grid(
+                UVec2::new(71, 58),
+                4,
+                4,
+                None,
+                None,
+            ));
+        world.insert_resource(RatSheet { image, layout });
+    }
+
+    #[test]
+    fn spawned_rat_stamps_the_rat_sheet() {
+        let mut world = World::default();
+        world.insert_resource(Time::<()>::default());
+        world.spawn((Player, Transform::default()));
+        insert_rat_sheet(&mut world);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(spawn_enemies);
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_millis((SPAWN_INTERVAL * 1000.0) as u64));
+        schedule.run(&mut world);
+
+        let sheet_layout = world.resource::<RatSheet>().layout.clone();
+        let sprite = world.query::<&Sprite>().single(&world).unwrap();
+        let atlas = sprite.texture_atlas.as_ref().unwrap();
+        assert_eq!(atlas.index, 0);
+        assert_eq!(atlas.layout, sheet_layout);
     }
 }
