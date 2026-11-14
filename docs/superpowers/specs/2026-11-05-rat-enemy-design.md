@@ -1,5 +1,7 @@
 # Rat enemy — design (slice)
 
+> **Superseded** by `2026-11-13-rat-enemy-design.md` (dart removed, supplied charset adopted).
+
 Date: 2026-11-05 · Bead: aftermath-ceg · Branch: TBD at plan time
 
 ## Intent
