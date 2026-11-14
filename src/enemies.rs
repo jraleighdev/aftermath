@@ -5,11 +5,11 @@ use crate::player::{Player, RADIUS as PLAYER_RADIUS};
 #[derive(Component)]
 pub struct Enemy;
 
-/// Enemy movement speed in pixels per second.
-pub const ENEMY_SPEED: f32 = 120.0;
+/// The rat's chase speed in pixels per second.
+pub const RAT_SPEED: f32 = 100.0;
 
-/// Collision radius: half the enemy sprite's size.
-pub const RADIUS: f32 = 30.0;
+/// Collision radius: half the rat's body width.
+pub const RADIUS: f32 = 15.0;
 
 /// Seconds between enemy spawns.
 pub const SPAWN_INTERVAL: f32 = 2.0;
@@ -29,7 +29,7 @@ pub fn chase(
     let player_pos = player.translation;
     for mut transform in &mut enemies {
         let direction = (player_pos - transform.translation).normalize_or_zero();
-        transform.translation += direction * ENEMY_SPEED * time.delta_secs();
+        transform.translation += direction * RAT_SPEED * time.delta_secs();
     }
 }
 
@@ -110,7 +110,7 @@ mod tests {
         let (mut world, enemy) = chase_world(Vec2::new(400.0, 300.0));
         run(&mut world, add_chase);
         let direction = -Vec3::new(400.0, 300.0, 0.0).normalize();
-        let expected = Vec3::new(400.0, 300.0, 0.0) + direction * ENEMY_SPEED;
+        let expected = Vec3::new(400.0, 300.0, 0.0) + direction * RAT_SPEED;
         let translation = world.get::<Transform>(enemy).unwrap().translation;
         assert!(translation.abs_diff_eq(expected, 0.01));
     }
@@ -135,8 +135,8 @@ mod tests {
             .resource_mut::<Time<()>>()
             .advance_by(Duration::from_secs(1));
         world.spawn((Player, Transform::default()));
-        // 70px apart, within RADIUS_PLAYER + RADIUS_ENEMY = 80.
-        world.spawn((Enemy, Transform::from_translation(Vec3::X * 70.0)));
+        // 60px apart, within RADIUS_PLAYER + RADIUS_ENEMY = 65.
+        world.spawn((Enemy, Transform::from_translation(Vec3::X * 60.0)));
 
         let mut schedule = Schedule::default();
         schedule.add_systems(shove_player);
@@ -182,7 +182,7 @@ mod tests {
             .advance_by(Duration::from_secs(1));
         world.spawn((Player, Transform::default()));
         // Enemy to the right -> player must move left, nowhere else.
-        world.spawn((Enemy, Transform::from_translation(Vec3::X * 70.0)));
+        world.spawn((Enemy, Transform::from_translation(Vec3::X * 60.0)));
 
         let mut schedule = Schedule::default();
         schedule.add_systems(shove_player);

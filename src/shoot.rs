@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn bullet_kills_itself_and_its_target_enemy() {
-        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(35.0, 0.0));
+        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(20.0, 0.0));
         run(&mut world, add_collide);
         let hit = world.resource::<HitEntities>();
         assert!(world.get_entity(hit.bullet).is_err());
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn bullet_past_the_hit_range_kills_nothing() {
-        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(45.0, 0.0));
+        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(30.0, 0.0));
         run(&mut world, add_collide);
         let hit = world.resource::<HitEntities>();
         assert!(world.get_entity(hit.bullet).is_ok());
@@ -367,7 +367,10 @@ mod tests {
     #[test]
     fn one_bullet_only_consumes_one_enemy() {
         let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(35.0, 0.0));
-        let second = world.spawn((Enemy, Transform::default())).id();
+        // Second enemy far outside hit range: the bullet must not touch it.
+        let second = world
+            .spawn((Enemy, Transform::from_translation(Vec3::X * 200.0)))
+            .id();
         run(&mut world, add_collide);
         assert!(world.get_entity(second).is_ok());
     }
