@@ -302,7 +302,7 @@ mod tests {
         run_animate(&mut world);
         assert_eq!(rat_atlas_index(&world, enemy), base_index(Facing::Down) + 1);
 
-        // A half-cycle more lands exactly on the cycle boundary: frame 0.
+        // ¾ cycle more lands exactly on the cycle boundary: frame 0.
         world
             .resource_mut::<Time<()>>()
             .advance_by(Duration::from_secs_f32(ANIM_FRAME_SECS * 3.0));
@@ -368,7 +368,7 @@ mod tests {
             .resource_mut::<Time<()>>()
             .advance_by(Duration::from_secs(1));
         world.spawn((Player, Transform::default()));
-        // 200px apart, well outside the 80px contact sum.
+        // 200px apart, well outside the 65px contact sum.
         world.spawn((Enemy, Transform::from_translation(Vec3::X * 200.0)));
 
         let mut schedule = Schedule::default();

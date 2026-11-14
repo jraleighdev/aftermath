@@ -366,12 +366,16 @@ mod tests {
 
     #[test]
     fn one_bullet_only_consumes_one_enemy() {
-        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(35.0, 0.0));
-        // Second enemy far outside hit range: the bullet must not touch it.
+        // Two enemies inside the 21px hit sum: the bullet must take
+        // exactly one of them and itself.
+        let mut world = bullet_enemy_world(Vec2::ZERO, Vec2::new(20.0, 0.0));
         let second = world
-            .spawn((Enemy, Transform::from_translation(Vec3::X * 200.0)))
+            .spawn((Enemy, Transform::from_translation(Vec3::X * 15.0)))
             .id();
+        let bullet = world.resource::<HitEntities>().bullet;
         run(&mut world, add_collide);
+        assert!(world.get_entity(bullet).is_err());
+        assert_eq!(world.query::<&Enemy>().iter(&world).count(), 1);
         assert!(world.get_entity(second).is_ok());
     }
 }
