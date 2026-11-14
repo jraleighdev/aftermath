@@ -20,6 +20,34 @@ pub const SPAWN_DISTANCE: f32 = 500.0;
 /// Contact shove speed in pixels per second, applied per frame of contact.
 pub const CONTACT_SPEED: f32 = 400.0;
 
+/// Marks which way the rat sprite faces; the sheet pre-draws both side
+/// rows, so left and right get their own variants (no flip_x).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Facing {
+    #[default]
+    Down,
+    Up,
+    SideLeft,
+    SideRight,
+}
+
+/// The rat's current facing, kept pointed along its direction of travel.
+#[derive(Component, Default)]
+pub struct RatFacing {
+    pub facing: Facing,
+}
+
+/// First cell of a facing's 4-frame row on the sheet (4×4 grid, rows
+/// top-to-bottom: front, side-left, side-right, back).
+pub fn base_index(facing: Facing) -> usize {
+    match facing {
+        Facing::Down => 0,
+        Facing::SideLeft => 4,
+        Facing::SideRight => 8,
+        Facing::Up => 12,
+    }
+}
+
 /// The rat's spritesheet image and its 4×4 grid layout.
 #[derive(Resource)]
 pub struct RatSheet {
@@ -27,16 +55,32 @@ pub struct RatSheet {
     pub layout: Handle<TextureAtlasLayout>,
 }
 
-/// Moves every `Enemy` toward the player at `ENEMY_SPEED`.
+/// Moves every `Enemy` toward the player at `RAT_SPEED`, keeping each
+/// rat's facing pointed along its direction of travel (dominant axis;
+/// vertical wins ties, matching the player's facing rule).
 pub fn chase(
     time: Res<Time>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<&mut Transform, With<Enemy>>,
+    mut enemies: Query<(&mut Transform, &mut RatFacing), With<Enemy>>,
 ) {
     let player_pos = player.translation;
-    for mut transform in &mut enemies {
-        let direction = (player_pos - transform.translation).normalize_or_zero();
-        transform.translation += direction * RAT_SPEED * time.delta_secs();
+    for (mut transform, mut facing) in &mut enemies {
+        let offset = player_pos - transform.translation;
+        let direction = offset.xy().normalize_or_zero();
+        transform.translation += direction.extend(0.0) * RAT_SPEED * time.delta_secs();
+        if direction != Vec2::ZERO {
+            facing.facing = if offset.y.abs() >= offset.x.abs() {
+                if offset.y < 0.0 {
+                    Facing::Down
+                } else {
+                    Facing::Up
+                }
+            } else if offset.x < 0.0 {
+                Facing::SideLeft
+            } else {
+                Facing::SideRight
+            };
+        }
     }
 }
 
@@ -78,6 +122,7 @@ pub fn spawn_enemies(
     let entity = commands
         .spawn((
             Enemy,
+            RatFacing::default(),
             Transform::from_translation((player.translation.xy() + offset).extend(0.0)),
         ))
         .id();
@@ -110,7 +155,7 @@ mod tests {
 
         world.spawn((Player, Transform::default()));
         let enemy = world
-            .spawn((Enemy, Transform::from_translation(pos.extend(0.0))))
+            .spawn((Enemy, RatFacing::default(), Transform::from_translation(pos.extend(0.0))))
             .id();
         (world, enemy)
     }
@@ -145,6 +190,47 @@ mod tests {
 
         run(&mut world, add_chase);
         assert_eq!(world.get::<Transform>(enemy).unwrap().translation, Vec3::X);
+    }
+
+    #[test]
+    fn chase_left_of_player_faces_side_left() {
+        // Direction (-400, -300): x dominant, x < 0 -> SideLeft.
+        let (mut world, enemy) = chase_world(Vec2::new(400.0, 300.0));
+        run(&mut world, add_chase);
+        assert_eq!(world.get::<RatFacing>(enemy).unwrap().facing, Facing::SideLeft);
+    }
+
+    #[test]
+    fn facing_tie_prefers_vertical() {
+        // Exact (-300, -300) diagonal: vertical branch wins, like the player.
+        let (mut world, enemy) = chase_world(Vec2::new(300.0, 300.0));
+        run(&mut world, add_chase);
+        assert_eq!(world.get::<RatFacing>(enemy).unwrap().facing, Facing::Down);
+    }
+
+    #[test]
+    fn chase_up_faces_up() {
+        // Direction (-100, 400): y dominant, y > 0 (world Y up) -> Up.
+        let (mut world, enemy) = chase_world(Vec2::new(100.0, -400.0));
+        run(&mut world, add_chase);
+        assert_eq!(world.get::<RatFacing>(enemy).unwrap().facing, Facing::Up);
+    }
+
+    #[test]
+    fn zero_direction_keeps_facing() {
+        // Rat already on the player: no direction, facing untouched.
+        let (mut world, enemy) = chase_world(Vec2::ZERO);
+        world.get_mut::<RatFacing>(enemy).unwrap().facing = Facing::SideLeft;
+        run(&mut world, add_chase);
+        assert_eq!(world.get::<RatFacing>(enemy).unwrap().facing, Facing::SideLeft);
+    }
+
+    #[test]
+    fn base_index_maps_facings_to_rows() {
+        assert_eq!(base_index(Facing::Down), 0);
+        assert_eq!(base_index(Facing::SideLeft), 4);
+        assert_eq!(base_index(Facing::SideRight), 8);
+        assert_eq!(base_index(Facing::Up), 12);
     }
 
     #[test]
