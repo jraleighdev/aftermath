@@ -4,6 +4,7 @@ use bevy::window::WindowPlugin;
 mod player;
 mod shoot;
 mod enemies;
+mod config;
 
 fn main() {
     App::new()

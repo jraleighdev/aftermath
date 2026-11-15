@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 # "dev" enables asset hot-reloading (file watcher); remove it for release builds.
 bevy = { version = "0.20", features = ["dev"] }
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
 
 # Bevy's recommended dev profile: dependencies stay optimized,
 # our code stays fast to recompile.
