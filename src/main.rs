@@ -24,7 +24,7 @@ fn main() {
 }
 
 fn setup(mut commands: Commands, assets: Res<AssetServer>, mut atlas_layouts: ResMut<Assets<TextureAtlasLayout>>) {
-    let player_image = assets.load("sprites/player.png");
+    let player_image = assets.load("sprites/robot.png");
     let player_layout =
         atlas_layouts.add(TextureAtlasLayout::from_grid(UVec2::splat(16), 6, 1, None, None));
     let rat_image = assets.load("sprites/rat.png");
