@@ -58,6 +58,9 @@ pub fn startup(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enemies::{self, Enemy};
+    use crate::player::Player;
+    use std::time::Duration;
 
     #[test]
     fn parse_reads_both_flags() {
@@ -79,5 +82,35 @@ mod tests {
     #[test]
     fn missing_file_loads_the_default() {
         assert_eq!(load("assets/does-not-exist.ron"), Config::default());
+    }
+
+    /// World with a 3s-old clock (past `SPAWN_INTERVAL`), one player, and
+    /// the given spawn flag.
+    fn gate_world(spawn_enemies: bool) -> World {
+        let mut world = World::default();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(3));
+        world.insert_resource(time);
+        world.spawn((Player, Transform::default()));
+        world.insert_resource(Config { spawn_enemies, ..Default::default() });
+        world
+    }
+
+    #[test]
+    fn spawn_gate_off_spawns_nothing() {
+        let mut world = gate_world(false);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(enemies::spawn_enemies.run_if(when_spawn_enemies));
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&Enemy>().iter(&world).count(), 0);
+    }
+
+    #[test]
+    fn spawn_gate_on_spawns_one() {
+        let mut world = gate_world(true);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(enemies::spawn_enemies.run_if(when_spawn_enemies));
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&Enemy>().iter(&world).count(), 1);
     }
 }

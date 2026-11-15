@@ -15,9 +15,9 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, setup)
-        .add_systems(Update, (enemies::spawn_enemies, enemies::chase, enemies::shove_player, enemies::animate).chain())
-        .add_systems(Update, (shoot::cool_down, shoot::shoot).chain())
+        .add_systems(Startup, (setup, config::startup))
+        .add_systems(Update, (enemies::spawn_enemies.run_if(config::when_spawn_enemies), enemies::chase, enemies::shove_player, enemies::animate).chain())
+        .add_systems(Update, (shoot::cool_down, shoot::shoot.run_if(config::when_shooting)).chain())
         .add_systems(Update, (shoot::move_bullets, shoot::despawn_offscreen, shoot::collide))
         .add_systems(Update, player::movement)
         .add_systems(Update, (player::update_facing, player::animate).chain())
