@@ -60,9 +60,11 @@ pub struct RatSheet {
 
 /// Moves every `Enemy` toward the player at `RAT_SPEED`, keeping each
 /// rat's facing pointed along its direction of travel (dominant axis;
-/// vertical wins ties, matching the player's facing rule).
+/// vertical wins ties, matching the player's facing rule). With a loaded
+/// arena map, rats stop at walls and slide along them.
 pub fn chase(
     time: Res<Time>,
+    grid: Option<Res<crate::world::CollisionGrid>>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
     mut enemies: Query<(&mut Transform, &mut RatFacing), With<Enemy>>,
 ) {
@@ -70,7 +72,12 @@ pub fn chase(
     for (mut transform, mut facing) in &mut enemies {
         let offset = player_pos - transform.translation;
         let direction = offset.xy().normalize_or_zero();
-        transform.translation += direction.extend(0.0) * RAT_SPEED * time.delta_secs();
+        if let Some(grid) = &grid {
+            crate::world::move_axis(grid, &mut transform.translation, direction.x * RAT_SPEED * time.delta_secs(), RADIUS, true);
+            crate::world::move_axis(grid, &mut transform.translation, direction.y * RAT_SPEED * time.delta_secs(), RADIUS, false);
+        } else {
+            transform.translation += direction.extend(0.0) * RAT_SPEED * time.delta_secs();
+        }
         if direction != Vec2::ZERO {
             facing.facing = if offset.y.abs() >= offset.x.abs() {
                 if offset.y < 0.0 {
@@ -110,8 +117,10 @@ pub fn animate(
 
 /// Shoves the player away from any enemy in contact with them, at
 /// `CONTACT_SPEED` per frame of contact so overlap keeps resolving.
+/// With a loaded arena map, the shove cannot push the player into walls.
 pub fn shove_player(
     time: Res<Time>,
+    grid: Option<Res<crate::world::CollisionGrid>>,
     mut player: Single<&mut Transform, (With<Player>, Without<Enemy>)>,
     enemies: Query<&Transform, With<Enemy>>,
 ) {
@@ -119,7 +128,24 @@ pub fn shove_player(
         let offset = player.translation.xy() - enemy_pos.translation.xy();
         if offset.length() < PLAYER_RADIUS + RADIUS {
             let direction = offset.normalize_or_zero();
-            player.translation += direction.extend(0.0) * CONTACT_SPEED * time.delta_secs();
+            if let Some(grid) = &grid {
+                crate::world::move_axis(
+                    grid,
+                    &mut player.translation,
+                    direction.x * CONTACT_SPEED * time.delta_secs(),
+                    PLAYER_RADIUS,
+                    true,
+                );
+                crate::world::move_axis(
+                    grid,
+                    &mut player.translation,
+                    direction.y * CONTACT_SPEED * time.delta_secs(),
+                    PLAYER_RADIUS,
+                    false,
+                );
+            } else {
+                player.translation += direction.extend(0.0) * CONTACT_SPEED * time.delta_secs();
+            }
         }
     }
 }
@@ -128,6 +154,7 @@ pub fn shove_player(
 /// player, ring-style so spawn points vary without an RNG dependency.
 pub fn spawn_enemies(
     time: Res<Time>,
+    grid: Option<Res<crate::world::CollisionGrid>>,
     player: Single<&Transform, With<Player>>,
     sprites: Option<Res<RatSheet>>,
     mut commands: Commands,
@@ -142,7 +169,18 @@ pub fn spawn_enemies(
     // Golden-angle ring keeps consecutive spawns spread apart.
     let angle = (*spawn_index % 64) as f32 * 2.399963;
     *spawn_index += 1;
-    let offset = Vec2::from_angle(angle) * SPAWN_DISTANCE;
+    let mut offset = Vec2::from_angle(angle) * SPAWN_DISTANCE;
+    // A ring point can land on a wall tile (or past the border) when the
+    // player hugs the arena edge: pull it toward the player until it's
+    // free so no rat is born stuck inside a wall.
+    if let Some(grid) = &grid {
+        let player_pos = player.translation.xy();
+        let mut point = player_pos + offset;
+        while grid.blocked(point, RADIUS) && point != player_pos {
+            point -= (point - player_pos).normalize_or_zero() * crate::world::TILE_WORLD;
+        }
+        offset = point - player_pos;
+    }
     let entity = commands
         .spawn((
             Enemy,
@@ -193,6 +231,102 @@ mod tests {
 
     fn add_chase(schedule: &mut Schedule) {
         schedule.add_systems(chase);
+    }
+
+    /// A 4×4 wall ring plus one interior solid tile at grid (1,2),
+    /// which spans world x∈[-96,0), y∈[0,96).
+    fn ring_grid() -> crate::world::CollisionGrid {
+        let (w, h) = (4u32, 4u32);
+        let ring: Vec<(u32, u32)> = (0..w)
+            .flat_map(|c| [(c, 0), (c, h - 1)])
+            .chain((1..h - 1).flat_map(|r| [(0, r), (w - 1, r)]))
+            .collect();
+        crate::world::CollisionGrid::new(w, h, ring.into_iter().chain([(1, 2)]))
+    }
+
+    #[test]
+    fn chasing_rat_stops_at_the_wall() {
+        let mut world = World::default();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs_f32(1.0 / 60.0));
+        world.insert_resource(time);
+        world.insert_resource(ring_grid());
+        // Player above the interior wall tile, rat below it: the straight
+        // chase path is blocked by the tile's bottom face at y = 0.
+        world.spawn((Player, Transform::from_translation(Vec3::new(-48.0, 48.0, 0.0))));
+        let enemy = world
+            .spawn((
+                Enemy,
+                RatFacing::default(),
+                Transform::from_translation(Vec3::new(-48.0, -48.0, 0.0)),
+            ))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(chase);
+        for _ in 0..120 {
+            schedule.run(&mut world);
+        }
+
+        let t = world.get::<Transform>(enemy).unwrap().translation;
+        // Rat's top edge never crosses the wall face; x holds its line.
+        assert!(t.y + RADIUS <= 0.01, "rat y was {}", t.y);
+        assert!((t.x - -48.0).abs() < 0.01, "rat x drifted to {}", t.x);
+    }
+
+    #[test]
+    fn rat_spawn_point_inside_a_wall_shifts_toward_the_player() {
+        let mut world = World::default();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs_f32(SPAWN_INTERVAL));
+        world.insert_resource(time);
+        world.insert_resource(crate::world::CollisionGrid::new(4, 4, ring_only()));
+        world.spawn((Player, Transform::default()));
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(spawn_enemies);
+        schedule.run(&mut world);
+
+        // Every ring point (500 px out) is outside this tiny test arena;
+        // the spawn must have been pulled toward the player to a free spot.
+        let rat = world
+            .query_filtered::<&Transform, With<Enemy>>()
+            .single(&world)
+            .unwrap()
+            .translation;
+        let grid = world.resource::<crate::world::CollisionGrid>();
+        assert!(!grid.blocked(rat.truncate(), RADIUS), "rat spawned at {rat}");
+        assert!(rat.x < SPAWN_DISTANCE, "spawn not pulled toward player: {rat}");
+    }
+
+    fn ring_only() -> Vec<(u32, u32)> {
+        let (w, h) = (4u32, 4u32);
+        (0..w)
+            .flat_map(|c| [(c, 0), (c, h - 1)])
+            .chain((1..h - 1).flat_map(|r| [(0, r), (w - 1, r)]))
+            .collect()
+    }
+
+    #[test]
+    fn shove_never_pushes_the_player_into_a_wall() {
+        let mut world = World::default();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(crate::world::CollisionGrid::new(4, 4, ring_only()));
+        // Player beside the right wall face (96), rat overlapping from inside.
+        world.spawn((Player, Transform::from_translation(Vec3::new(40.0, 0.0, 0.0))));
+        world.spawn((Enemy, Transform::from_translation(Vec3::new(0.0, 0.0, 0.0))));
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(shove_player);
+        schedule.run(&mut world);
+
+        let translation = world
+            .query_filtered::<&Transform, With<Player>>()
+            .single(&world)
+            .unwrap()
+            .translation;
+        // Shove direction is +X into the wall: the player must not move.
+        assert!(translation.abs_diff_eq(Vec3::new(40.0, 0.0, 0.0), 0.01));
     }
 
     #[test]
