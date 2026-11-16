@@ -11,10 +11,12 @@ pub const SPEED: f32 = 300.0;
 pub const RADIUS: f32 = 50.0;
 
 /// Moves every `Player` with WASD or the arrow keys, normalized so
-/// diagonals aren't faster.
+/// diagonals aren't faster. With a loaded arena map, movement is
+/// wall-aware: each axis stops at solid tiles and slides along walls.
 pub fn movement(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    grid: Option<Res<crate::world::CollisionGrid>>,
     mut players: Query<&mut Transform, With<Player>>,
 ) {
     let mut dir = Vec2::ZERO;
@@ -32,7 +34,14 @@ pub fn movement(
     }
     let step = dir.normalize_or_zero() * SPEED * time.delta_secs();
     for mut transform in &mut players {
-        transform.translation += step.extend(0.0);
+        if let Some(grid) = &grid {
+            // X then Y independently: blocked on one axis never stops
+            // the other, so the player slides along walls.
+            crate::world::move_axis(grid, &mut transform.translation, step.x, RADIUS, true);
+            crate::world::move_axis(grid, &mut transform.translation, step.y, RADIUS, false);
+        } else {
+            transform.translation += step.extend(0.0);
+        }
     }
 }
 
@@ -210,6 +219,19 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(movement);
         schedule.run(world);
+    }
+
+    /// A 4×4 wall ring (like `world::tests::border_grid`): walls on every
+    /// edge, a 2×2-tile interior. The player starts dead center.
+    fn walled_world(pressed_keys: &[KeyCode]) -> (World, Entity) {
+        let (mut world, player) = test_world(pressed_keys);
+        let (w, h) = (4u32, 4u32);
+        let ring: Vec<(u32, u32)> = (0..w)
+            .flat_map(|c| [(c, 0), (c, h - 1)])
+            .chain((1..h - 1).flat_map(|r| [(0, r), (w - 1, r)]))
+            .collect();
+        world.insert_resource(crate::world::CollisionGrid::new(w, h, ring));
+        (world, player)
     }
 
     /// World with an 800x600 window, an identity camera, a cursor at the
@@ -530,5 +552,50 @@ mod tests {
             world.get::<Transform>(player).unwrap().translation,
             Vec3::ZERO
         );
+    }
+
+    /// The inner wall face is one tile (96 px) from the center; the
+    /// player's edge stops just shy of face - RADIUS.
+    fn wall_face_x() -> f32 {
+        crate::world::TILE_WORLD - RADIUS
+    }
+
+    #[test]
+    fn player_stops_at_the_wall() {
+        let (mut world, player) = walled_world(&[KeyCode::KeyD]);
+        for _ in 0..30 {
+            run_movement(&mut world);
+        }
+        let x = world.get::<Transform>(player).unwrap().translation.x;
+        // Stops at the face, never past it, within the 1 px step
+        // granularity of wall sliding.
+        assert!(x <= wall_face_x() + 0.01 && x >= wall_face_x() - 1.0, "x was {x}");
+    }
+
+    #[test]
+    fn player_slides_along_the_wall_diagonally() {
+        let (mut world, player) = walled_world(&[KeyCode::KeyD, KeyCode::KeyW]);
+        for _ in 0..30 {
+            run_movement(&mut world);
+        }
+        let t = world.get::<Transform>(player).unwrap().translation;
+        assert!(
+            t.x <= wall_face_x() + 0.01 && t.x >= wall_face_x() - 1.0,
+            "x was {}",
+            t.x
+        );
+        assert!(
+            t.y <= wall_face_x() + 0.01 && t.y >= wall_face_x() - 1.0,
+            "y should also reach the top wall face, was {}",
+            t.y
+        );
+    }
+
+    #[test]
+    fn player_moves_when_no_map_is_loaded() {
+        // No CollisionGrid resource: behavior unchanged from before maps.
+        let (mut world, player) = test_world(&[KeyCode::KeyD]);
+        run_movement(&mut world);
+        assert_eq!(world.get::<Transform>(player).unwrap().translation.x, SPEED);
     }
 }
