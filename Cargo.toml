@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 # "dev" enables asset hot-reloading (file watcher); remove it for release builds.
 bevy = { version = "0.20", features = ["dev"] }
+bevy_ecs_tiled = "0.15.1"
+bevy_ecs_tilemap = "0.20.0"
 ron = "0.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
 
