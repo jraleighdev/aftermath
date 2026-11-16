@@ -176,7 +176,13 @@ pub fn spawn_enemies(
     if let Some(grid) = &grid {
         let player_pos = player.translation.xy();
         let mut point = player_pos + offset;
-        while grid.blocked(point, RADIUS) && point != player_pos {
+        // Bounded: even a degenerate all-solid map (bad tmx) must not hang
+        // the spawn system; the cap covers walking every tile once.
+        let cap = (grid.w() + grid.h()) as usize;
+        for _ in 0..=cap {
+            if !grid.blocked(point, RADIUS) || point == player_pos {
+                break;
+            }
             point -= (point - player_pos).normalize_or_zero() * crate::world::TILE_WORLD;
         }
         offset = point - player_pos;

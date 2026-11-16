@@ -1,4 +1,4 @@
-//! The tilemap world: arena map spawning, camera follow, and (later) wall
+//! The tilemap world: arena map spawning, camera follow, and wall
 //! collision. See `docs/superpowers/specs/2026-11-15-tilemap-arena-design.md`.
 
 use bevy::prelude::*;
@@ -6,21 +6,15 @@ use bevy::prelude::*;
 use crate::player::Player;
 
 /// Tile pixel size as authored in Tiled.
-// allow(dead_code): consumed by Task 3's collision grid.
-#[allow(dead_code)]
 pub const TILE_PX: u32 = 16;
 
 /// Sprite scale the whole game renders at.
 pub const SCALE: f32 = 6.0;
 
 /// One tile's size in world pixels: `TILE_PX * SCALE`.
-// allow(dead_code): consumed by Task 3's collision grid.
-#[allow(dead_code)]
 pub const TILE_WORLD: f32 = TILE_PX as f32 * SCALE;
 
 /// Name of the Tiled layer whose tiles are solid.
-// allow(dead_code): consumed by Task 3's collision setup.
-#[allow(dead_code)]
 pub const WALLS_LAYER: &str = "walls";
 
 /// Path of the arena map, relative to the assets folder.
@@ -123,6 +117,9 @@ impl CollisionGrid {
 /// frame's movement can never tunnel through a wall, and exact enough
 /// that movers stop within a pixel of the wall face.
 pub fn move_axis(grid: &CollisionGrid, pos: &mut Vec3, d: f32, half: f32, x_axis: bool) {
+    // Already overlapping a wall (e.g. the map just finished loading):
+    // move freely until out, so no mover can ever be frozen in place.
+    let inside = grid.blocked(pos.truncate(), half);
     let mut remaining = d;
     while remaining != 0.0 {
         let chunk = remaining.signum() * remaining.abs().min(1.0);
@@ -132,7 +129,7 @@ pub fn move_axis(grid: &CollisionGrid, pos: &mut Vec3, d: f32, half: f32, x_axis
         } else {
             candidate.y += chunk;
         }
-        if grid.blocked(candidate.truncate(), half) {
+        if !inside && grid.blocked(candidate.truncate(), half) {
             break;
         }
         *pos = candidate;
@@ -140,21 +137,13 @@ pub fn move_axis(grid: &CollisionGrid, pos: &mut Vec3, d: f32, half: f32, x_axis
     }
 }
 
-/// Map-loaded observer: builds the `CollisionGrid` from the map's
-/// `walls` layer. Thin on purpose — the testable logic is in the grid.
-pub fn setup_collision(
-    map_created: On<bevy_ecs_tiled::prelude::TiledEvent<bevy_ecs_tiled::prelude::MapCreated>>,
-    assets: Res<Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
-    mut commands: Commands,
-) {
-    let Some(map) = map_created.event().map(&assets) else {
-        return;
-    };
+/// The `(col, grid_row)` positions of every solid tile on the map's
+/// `walls` layer. Grid rows count from the bottom (world Y grows up),
+/// Tiled rows from the top.
+fn solid_coords(map: &bevy_ecs_tiled::prelude::tiled::Map) -> Vec<(u32, u32)> {
     let (w, h) = (map.width, map.height);
     let mut coords: Vec<(u32, u32)> = Vec::new();
     for layer in map.layers().filter(|layer| layer.name == WALLS_LAYER) {
-        // Tiled counts rows from the top; the grid counts from the bottom
-        // (world Y grows upward), so grid row = h-1 - tiled row.
         let tiles = match layer.layer_type() {
             bevy_ecs_tiled::prelude::tiled::LayerType::Tiles(tiles) => tiles,
             _ => continue,
@@ -167,7 +156,22 @@ pub fn setup_collision(
             }
         }
     }
-    commands.insert_resource(CollisionGrid::new(w, h, coords));
+    coords
+}
+
+/// Map-loaded observer: builds the `CollisionGrid` from the map's
+/// `walls` layer. Thin on purpose — the testable logic is in the grid
+/// and `solid_coords`.
+pub fn setup_collision(
+    map_created: On<bevy_ecs_tiled::prelude::TiledEvent<bevy_ecs_tiled::prelude::MapCreated>>,
+    assets: Res<Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
+    mut commands: Commands,
+) {
+    let Some(map) = map_created.event().map(&assets) else {
+        return;
+    };
+    let coords = solid_coords(map);
+    commands.insert_resource(CollisionGrid::new(map.width, map.height, coords));
 }
 
 #[cfg(test)]
@@ -245,5 +249,47 @@ mod tests {
         let mut pos = Vec3::ZERO;
         move_axis(&g, &mut pos, -30.0, 40.0, false);
         assert_eq!(pos.y, -30.0);
+    }
+
+    #[test]
+    fn a_mover_already_inside_a_wall_can_still_move() {
+        // E.g. the map finished loading while the player was already
+        // overlapping a wall: freezing forever would brick the game.
+        let g = border_grid();
+        let mut pos = Vec3::new(-150.0, 0.0, 0.0); // inside the left wall column
+        assert!(g.blocked(pos.truncate(), 50.0));
+        move_axis(&g, &mut pos, 300.0, 50.0, true);
+        assert!(pos.x > -150.0, "stuck at x {}", pos.x);
+    }
+
+    #[test]
+    fn tiled_rows_flip_to_world_rows() {
+        // A 3x2 fixture map with wall tiles only at Tiled (0,0) (top-left)
+        // and (2,1) (bottom-right). Tiled counts rows from the top; world
+        // rows from the bottom — so the tiles must land at grid (0,1) and
+        // (2,0). An asymmetric map is the only thing that can catch a
+        // flipped conversion.
+        let dir = std::env::temp_dir().join("aftermath_tilemap_test");
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        std::fs::create_dir_all(dir.join("sprites")).unwrap();
+        std::fs::copy("assets/sprites/tileset.png", dir.join("sprites/tileset.png")).unwrap();
+        let tmx = r#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="3" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="1">
+ <tileset firstgid="1" name="tileset" tilewidth="16" tileheight="16" tilecount="2" columns="2">
+  <image source="../sprites/tileset.png" width="32" height="16"/>
+ </tileset>
+ <layer id="1" name="walls" width="3" height="2">
+  <data encoding="csv">2,0,0,0,0,2</data>
+ </layer>
+</map>
+"#;
+        let tmx_path = dir.join("maps/fixture.tmx");
+        std::fs::write(&tmx_path, tmx).unwrap();
+
+        let map = bevy_ecs_tiled::prelude::tiled::Loader::new()
+            .load_tmx_map(&tmx_path)
+            .unwrap();
+        let coords = solid_coords(&map);
+        assert_eq!(coords, vec![(0, 1), (2, 0)], "flipped rows wrong: {coords:?}");
     }
 }
