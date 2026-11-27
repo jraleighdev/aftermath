@@ -1,0 +1,29 @@
+{
+    "automappingRulesFile": "",
+    "commands": [
+    ],
+    "compatibilityVersion": 1100,
+    "extensionsPath": "extensions",
+    "folders": [
+        "."
+    ],
+    "properties": [
+    ],
+    "propertyTypes": [
+        {
+            "color": "",
+            "members": [
+                {
+                    "name": "rat_count",
+                    "type": "int",
+                    "value": 3
+                }
+            ],
+            "name": "spawn_point",
+            "type": "class",
+            "useAs": [
+                "object"
+            ]
+        }
+    ]
+}

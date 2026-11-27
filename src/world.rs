@@ -30,7 +30,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             bevy_ecs_tilemap::anchor::TilemapAnchor::Center,
             Transform::from_translation(Vec3::new(0.0, 0.0, -1.0)).with_scale(Vec3::splat(SCALE)),
         ))
-        .observe(setup_collision);
+        .observe(on_map_loaded);
 }
 
 /// Update: park the camera on the player each frame.
@@ -160,18 +160,100 @@ fn solid_coords(map: &bevy_ecs_tiled::prelude::tiled::Map) -> Vec<(u32, u32)> {
 }
 
 /// Map-loaded observer: builds the `CollisionGrid` from the map's
-/// `walls` layer. Thin on purpose — the testable logic is in the grid
-/// and `solid_coords`.
-pub fn setup_collision(
+/// `walls` layer, the `SpawnPoints` from its object layers, and places
+/// the player at the map's `player_spawn`. Thin on purpose — the
+/// testable logic lives in `solid_coords`, `spawn_points_from`, and the
+/// grid.
+pub fn on_map_loaded(
     map_created: On<bevy_ecs_tiled::prelude::TiledEvent<bevy_ecs_tiled::prelude::MapCreated>>,
     assets: Res<Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
     mut commands: Commands,
+    mut player: Query<&mut Transform, With<Player>>,
 ) {
     let Some(map) = map_created.event().map(&assets) else {
         return;
     };
     let coords = solid_coords(map);
     commands.insert_resource(CollisionGrid::new(map.width, map.height, coords));
+    let spawn_points = spawn_points_from(map);
+    if let Some(start) = spawn_points.player_start {
+        if let Ok(mut transform) = player.single_mut() {
+            transform.translation = start.extend(0.0);
+        }
+    }
+    commands.insert_resource(spawn_points);
+}
+
+/// Name of the object layer spawn objects live on.
+pub const SPAWNS_LAYER: &str = "spawns";
+
+/// Tiled class of rat spawn point objects.
+pub const SPAWN_CLASS: &str = "spawn_point";
+
+/// Name of the object marking where the player starts.
+pub const PLAYER_SPAWN_NAME: &str = "player_spawn";
+
+/// Name of the per-point budget property.
+pub const RAT_COUNT_PROP: &str = "rat_count";
+
+/// Budget for spawn points without a readable `rat_count` property.
+pub const DEFAULT_RAT_COUNT: u32 = 3;
+
+/// One rat spawn point: where rats appear and how many are left.
+#[derive(Resource, Debug)]
+pub struct SpawnPoints {
+    pub rat_spawns: Vec<RatSpawn>,
+    pub player_start: Option<Vec2>,
+}
+
+/// A single rat spawn point's world position and remaining budget.
+#[derive(Debug, Clone, Copy)]
+pub struct RatSpawn {
+    pub pos: Vec2,
+    pub remaining: u32,
+}
+
+/// Reads spawn objects from the raw map data: on layers named
+/// `spawns`, class `spawn_point` objects become rat spawn points and
+/// the first object named `player_spawn` becomes the player's start.
+pub fn spawn_points_from(map: &bevy_ecs_tiled::prelude::tiled::Map) -> SpawnPoints {
+    use bevy_ecs_tiled::prelude::tiled::{LayerType, PropertyValue};
+    let map_px = Vec2::new(
+        (map.width * map.tile_width) as f32,
+        (map.height * map.tile_height) as f32,
+    );
+    let mut out = SpawnPoints { rat_spawns: Vec::new(), player_start: None };
+    for layer in map.layers().filter(|layer| layer.name == SPAWNS_LAYER) {
+        let objects = match layer.layer_type() {
+            LayerType::Objects(objects) => objects,
+            _ => continue,
+        };
+        for obj in objects.objects() {
+            if out.player_start.is_none() && obj.name == PLAYER_SPAWN_NAME {
+                out.player_start = Some(world_pos(map_px, obj.x, obj.y));
+                continue;
+            }
+            if obj.user_type != SPAWN_CLASS {
+                continue;
+            }
+            let remaining = match obj.properties.get(RAT_COUNT_PROP) {
+                Some(PropertyValue::IntValue(v)) => (*v).max(0) as u32,
+                Some(PropertyValue::FloatValue(v)) => (*v).max(0.0) as u32,
+                _ => DEFAULT_RAT_COUNT,
+            };
+            out.rat_spawns.push(RatSpawn {
+                pos: world_pos(map_px, obj.x, obj.y),
+                remaining,
+            });
+        }
+    }
+    out
+}
+
+/// Map pixel position → world position: centered on the origin, scaled,
+/// Y flipped (Tiled grows down, world grows up).
+fn world_pos(map_px: Vec2, x: f32, y: f32) -> Vec2 {
+    Vec2::new((x - map_px.x / 2.0) * SCALE, (map_px.y / 2.0 - y) * SCALE)
 }
 
 #[cfg(test)]
@@ -291,5 +373,87 @@ mod tests {
             .unwrap();
         let coords = solid_coords(&map);
         assert_eq!(coords, vec![(0, 1), (2, 0)], "flipped rows wrong: {coords:?}");
+    }
+
+    /// Writes a fixture tmx into the temp dir (with the tileset image
+    /// beside it, as Tiled references it) and parses it. `tag` keeps
+    /// parallel tests from sharing one file.
+    fn load_fixture(tag: &str, tmx: &str) -> bevy_ecs_tiled::prelude::tiled::Map {
+        let dir = std::env::temp_dir().join("aftermath_tilemap_test");
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        std::fs::create_dir_all(dir.join("sprites")).unwrap();
+        std::fs::copy("assets/sprites/tileset.png", dir.join("sprites/tileset.png")).unwrap();
+        let tmx_path = dir.join(format!("maps/fixture-{tag}.tmx"));
+        std::fs::write(&tmx_path, tmx).unwrap();
+        bevy_ecs_tiled::prelude::tiled::Loader::new()
+            .load_tmx_map(&tmx_path)
+            .unwrap()
+    }
+
+    /// A 3x2 fixture map (24x16 px) with a `spawns` object layer:
+    /// spawn_point rat_count=5 at (24,8); spawn_point without the
+    /// property at (8,8); an unclassed object named "other" at (8,24);
+    /// player_spawn at (40,24).
+    const SPAWNS_FIXTURE_TMX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="3" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="5">
+ <objectgroup id="1" name="spawns">
+  <object id="1" name="spawn_a" type="spawn_point" x="24" y="8">
+   <properties>
+    <property name="rat_count" type="int" value="5"/>
+   </properties>
+   <point x="0" y="0"/>
+  </object>
+  <object id="2" name="spawn_b" type="spawn_point" x="8" y="8">
+   <point x="0" y="0"/>
+  </object>
+  <object id="3" name="other" x="8" y="24">
+   <point x="0" y="0"/>
+  </object>
+  <object id="4" name="player_spawn" x="40" y="24">
+   <point x="0" y="0"/>
+  </object>
+ </objectgroup>
+</map>
+"#;
+
+    #[test]
+    fn spawn_points_read_objects_from_the_map() {
+        // Map px 48x32 (3x2 tiles at 16), SCALE 6:
+        // world = ((x - 24) * 6, (16 - y) * 6).
+        let map = load_fixture("spawns", SPAWNS_FIXTURE_TMX);
+        let sp = spawn_points_from(&map);
+        assert_eq!(sp.rat_spawns.len(), 2, "unclassed objects must be ignored");
+        assert_eq!(sp.rat_spawns[0].pos, Vec2::new(0.0, 48.0));
+        assert_eq!(sp.rat_spawns[0].remaining, 5);
+        assert_eq!(sp.rat_spawns[1].pos, Vec2::new(-96.0, 48.0), "asymmetric positions pin the y flip");
+        assert_eq!(sp.rat_spawns[1].remaining, DEFAULT_RAT_COUNT, "missing property falls back to the default");
+        assert_eq!(sp.player_start, Some(Vec2::new(96.0, -48.0)));
+    }
+
+    #[test]
+    fn first_player_spawn_wins() {
+        let tmx = r#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="3" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="3">
+ <objectgroup id="1" name="spawns">
+  <object id="1" name="player_spawn" x="10" y="10"><point x="0" y="0"/></object>
+  <object id="2" name="player_spawn" x="20" y="20"><point x="0" y="0"/></object>
+ </objectgroup>
+</map>
+"#;
+        let map = load_fixture("dupe", tmx);
+        assert_eq!(spawn_points_from(&map).player_start, Some(Vec2::new(-84.0, 36.0)));
+    }
+
+    #[test]
+    fn arena_spawn_points_round_trip() {
+        let map = bevy_ecs_tiled::prelude::tiled::Loader::new()
+            .load_tmx_map("assets/maps/arena.tmx")
+            .unwrap();
+        let sp = spawn_points_from(&map);
+        assert_eq!(sp.rat_spawns.len(), 2);
+        let mut budgets: Vec<u32> = sp.rat_spawns.iter().map(|p| p.remaining).collect();
+        budgets.sort_unstable();
+        assert_eq!(budgets, vec![3, 5]);
+        assert!(sp.player_start.is_some());
     }
 }

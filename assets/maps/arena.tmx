@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="20" height="15" tilewidth="16" tileheight="16" infinite="0" nextlayerid="4" nextobjectid="2">
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="20" height="15" tilewidth="16" tileheight="16" infinite="0" nextlayerid="4" nextobjectid="4">
  <tileset firstgid="1" name="tileset" tilewidth="16" tileheight="16" tilecount="2" columns="2">
   <image source="../sprites/tileset.png" width="32" height="16"/>
  </tileset>
@@ -41,4 +41,23 @@
 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
 </data>
  </layer>
+
+ <objectgroup id="3" name="spawns">
+  <object id="1" name="spawn_a" type="spawn_point" x="192" y="160">
+   <properties>
+    <property name="rat_count" type="int" value="3"/>
+   </properties>
+   <point x="0" y="0"/>
+  </object>
+  <object id="2" name="spawn_b" type="spawn_point" x="96" y="96">
+   <properties>
+    <property name="rat_count" type="int" value="5"/>
+   </properties>
+   <point x="0" y="0"/>
+  </object>
+  <object id="3" name="player_spawn" x="160" y="120">
+   <point x="0" y="0"/>
+  </object>
+ </objectgroup>
 </map>
+
