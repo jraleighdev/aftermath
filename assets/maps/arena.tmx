@@ -3,7 +3,7 @@
  <tileset firstgid="1" name="tileset" tilewidth="16" tileheight="16" tilecount="2" columns="2">
   <image source="../sprites/tileset.png" width="32" height="16"/>
  </tileset>
- <layer id="1" name="floor" width="20" height="15">
+ <layer id="1" name="floor" width="20" height="15" locked="1">
   <data encoding="csv">
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
