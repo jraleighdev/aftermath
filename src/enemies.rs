@@ -152,6 +152,29 @@ pub fn shove_player(
 
 /// Spawns one enemy every `SPAWN_INTERVAL` at `SPAWN_DISTANCE` from the
 /// player, ring-style so spawn points vary without an RNG dependency.
+/// The golden-angle ring offset around the player, pulled out of walls
+/// when a collision grid is loaded. Bounded: even a degenerate all-solid
+/// map (bad tmx) must not hang the spawn system.
+fn ring_offset(player_pos: Vec2, grid: Option<&crate::world::CollisionGrid>, spawn_index: &mut u32) -> Vec2 {
+    // Golden-angle ring keeps consecutive spawns spread apart.
+    let angle = (*spawn_index % 64) as f32 * 2.399963;
+    *spawn_index += 1;
+    let mut offset = Vec2::from_angle(angle) * SPAWN_DISTANCE;
+    if let Some(grid) = grid {
+        let mut point = player_pos + offset;
+        // The cap covers walking every tile once.
+        let cap = (grid.w() + grid.h()) as usize;
+        for _ in 0..=cap {
+            if !grid.blocked(point, RADIUS) || point == player_pos {
+                break;
+            }
+            point -= (point - player_pos).normalize_or_zero() * crate::world::TILE_WORLD;
+        }
+        offset = point - player_pos;
+    }
+    offset
+}
+
 pub fn spawn_enemies(
     time: Res<Time>,
     mut points: Option<ResMut<crate::world::SpawnPoints>>,
@@ -171,10 +194,10 @@ pub fn spawn_enemies(
     // With map spawn points, round-robin through them and decrement the
     // chosen point's budget; all budgets spent means no spawn. Without
     // them, the golden-angle ring around the player stays.
-    let spawn_pos: Vec2 = if let Some(points) = &mut points {
+    let spawn_pos: Vec2 = if let Some(points) = points.as_mut() {
         if points.rat_spawns.is_empty() {
-            return;
-        }
+            player.translation.xy() + ring_offset(player.translation.xy(), grid.as_deref(), &mut spawn_index)
+        } else {
         let n = points.rat_spawns.len() as u32;
         let mut chosen = None;
         for step in 0..n {
@@ -191,29 +214,9 @@ pub fn spawn_enemies(
         let point = &mut points.rat_spawns[i as usize];
         point.remaining -= 1;
         point.pos
-    } else {
-        // Golden-angle ring keeps consecutive spawns spread apart.
-        let angle = (*spawn_index % 64) as f32 * 2.399963;
-        *spawn_index += 1;
-        let mut offset = Vec2::from_angle(angle) * SPAWN_DISTANCE;
-        // A ring point can land on a wall tile (or past the border) when
-        // the player hugs the arena edge: pull it toward the player until
-        // it's free so no rat is born stuck inside a wall.
-        if let Some(grid) = &grid {
-            let player_pos = player.translation.xy();
-            let mut point = player_pos + offset;
-            // Bounded: even a degenerate all-solid map (bad tmx) must not
-            // hang the spawn system; the cap covers walking every tile.
-            let cap = (grid.w() + grid.h()) as usize;
-            for _ in 0..=cap {
-                if !grid.blocked(point, RADIUS) || point == player_pos {
-                    break;
-                }
-                point -= (point - player_pos).normalize_or_zero() * crate::world::TILE_WORLD;
-            }
-            offset = point - player_pos;
         }
-        player.translation.xy() + offset
+    } else {
+        player.translation.xy() + ring_offset(player.translation.xy(), grid.as_deref(), &mut spawn_index)
     };
     let entity = commands
         .spawn((
@@ -582,6 +585,32 @@ mod tests {
             .unwrap()
             .translation;
         // Golden-angle ring, first spawn at angle 0: SPAWN_DISTANCE on +X.
+        assert_eq!(pos, Vec3::new(SPAWN_DISTANCE, 0.0, 0.0));
+    }
+
+    #[test]
+    fn spawn_points_resource_with_no_points_falls_back_to_the_ring() {
+        let mut world = World::default();
+        world.insert_resource(Time::<()>::default());
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(Duration::from_secs_f32(SPAWN_INTERVAL));
+        world.spawn((Player, Transform::default()));
+        world.insert_resource(crate::world::SpawnPoints {
+            rat_spawns: Vec::new(),
+            player_start: None,
+        });
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(spawn_enemies);
+        schedule.run(&mut world);
+
+        // Review Focus: a map without spawn objects must keep the ring.
+        let pos = world
+            .query_filtered::<&Transform, With<Enemy>>()
+            .single(&world)
+            .unwrap()
+            .translation;
         assert_eq!(pos, Vec3::new(SPAWN_DISTANCE, 0.0, 0.0));
     }
 
