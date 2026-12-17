@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="20" height="15" tilewidth="16" tileheight="16" infinite="0" nextlayerid="4" nextobjectid="4">
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="20" height="20" tilewidth="16" tileheight="16" infinite="0" nextlayerid="6" nextobjectid="8">
  <tileset firstgid="1" name="tileset" tilewidth="16" tileheight="16" tilecount="2" columns="2">
   <image source="../sprites/tileset.png" width="32" height="16"/>
  </tileset>
- <layer id="1" name="floor" width="20" height="15" locked="1">
+ <layer id="1" name="floor" width="20" height="20" locked="1">
   <data encoding="csv">
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
@@ -19,10 +19,15 @@
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
-1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,1,1,1,1
 </data>
  </layer>
- <layer id="2" name="walls" width="20" height="15">
+ <layer id="2" name="walls" width="20" height="20">
   <data encoding="csv">
 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
 2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,
@@ -38,26 +43,45 @@
 2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,
 2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,
 2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,
-2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+2,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,2,0,0,2,
+2,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,2,0,0,2,
+2,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,2,0,0,2,
+2,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,2,0,0,2,
+2,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,2,0,0,2,
+2,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,2,2,2,2
 </data>
  </layer>
-
  <objectgroup id="3" name="spawns">
-  <object id="1" name="spawn_a" type="spawn_point" x="192" y="160">
+  <object id="1" name="spawn_a" type="spawn_point" x="287" y="290.333">
    <properties>
-    <property name="rat_count" type="int" value="3"/>
+    <property name="count" type="int" value="3"/>
+    <property name="kind" value="rat"/>
    </properties>
-   <point x="0" y="0"/>
+   <point/>
   </object>
   <object id="2" name="spawn_b" type="spawn_point" x="96" y="96">
    <properties>
-    <property name="rat_count" type="int" value="5"/>
+    <property name="count" type="int" value="6"/>
+    <property name="kind" value="rat"/>
    </properties>
-   <point x="0" y="0"/>
+   <point/>
+  </object>
+  <object id="6" name="spawn_c" type="spawn_point" x="256" y="48">
+   <properties>
+    <property name="count" type="int" value="4"/>
+    <property name="kind" value="rat"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="7" name="spawn_d" type="spawn_point" x="58.6667" y="284.667">
+   <properties>
+    <property name="count" type="int" value="4"/>
+    <property name="kind" value="rat"/>
+   </properties>
+   <point/>
   </object>
   <object id="3" name="player_spawn" x="160" y="120">
-   <point x="0" y="0"/>
+   <point/>
   </object>
  </objectgroup>
 </map>
-

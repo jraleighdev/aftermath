@@ -60,7 +60,6 @@ mod tests {
     use super::*;
     use crate::enemies::{self, Enemy};
     use crate::player::Player;
-    use std::time::Duration;
 
     #[test]
     fn parse_reads_both_flags() {

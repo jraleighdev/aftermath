@@ -195,14 +195,14 @@ pub fn spawn_enemies(
     // chosen point's budget; all budgets spent means no spawn. Without
     // them, the golden-angle ring around the player stays.
     let spawn_pos: Vec2 = if let Some(points) = points.as_mut() {
-        if points.rat_spawns.is_empty() {
+        if points.spawns.is_empty() {
             player.translation.xy() + ring_offset(player.translation.xy(), grid.as_deref(), &mut spawn_index)
         } else {
-        let n = points.rat_spawns.len() as u32;
+        let n = points.spawns.len() as u32;
         let mut chosen = None;
         for step in 0..n {
             let i = (*spawn_index + step) % n;
-            if points.rat_spawns[i as usize].remaining > 0 {
+            if points.spawns[i as usize].remaining > 0 {
                 chosen = Some(i);
                 break;
             }
@@ -211,7 +211,7 @@ pub fn spawn_enemies(
             return;
         };
         *spawn_index = (i + 1) % n;
-        let point = &mut points.rat_spawns[i as usize];
+        let point = &mut points.spawns[i as usize];
         point.remaining -= 1;
         point.pos
         }
@@ -514,9 +514,9 @@ mod tests {
         world.insert_resource(Time::<()>::default());
         world.spawn((Player, Transform::default()));
         world.insert_resource(crate::world::SpawnPoints {
-            rat_spawns: vec![
-                crate::world::RatSpawn { pos: Vec2::new(100.0, 100.0), remaining: 2 },
-                crate::world::RatSpawn { pos: Vec2::new(300.0, 100.0), remaining: 1 },
+            spawns: vec![
+                crate::world::SpawnPoint { pos: Vec2::new(100.0, 100.0), kind: crate::world::SpawnKind::Rat, remaining: 2 },
+                crate::world::SpawnPoint { pos: Vec2::new(300.0, 100.0), kind: crate::world::SpawnKind::Rat, remaining: 1 },
             ],
             player_start: None,
         });
@@ -551,8 +551,9 @@ mod tests {
             .advance_by(Duration::from_secs_f32(SPAWN_INTERVAL));
         world.spawn((Player, Transform::default()));
         world.insert_resource(crate::world::SpawnPoints {
-            rat_spawns: vec![crate::world::RatSpawn {
+            spawns: vec![crate::world::SpawnPoint {
                 pos: Vec2::new(100.0, 100.0),
+                kind: crate::world::SpawnKind::Rat,
                 remaining: 0,
             }],
             player_start: None,
@@ -597,7 +598,7 @@ mod tests {
             .advance_by(Duration::from_secs_f32(SPAWN_INTERVAL));
         world.spawn((Player, Transform::default()));
         world.insert_resource(crate::world::SpawnPoints {
-            rat_spawns: Vec::new(),
+            spawns: Vec::new(),
             player_start: None,
         });
 

@@ -30,6 +30,11 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             bevy_ecs_tilemap::anchor::TilemapAnchor::Center,
             Transform::from_translation(Vec3::new(0.0, 0.0, -1.0)).with_scale(Vec3::splat(SCALE)),
         ))
+        // The map's scale(6) multiplies the crate's per-layer z offsets
+        // (default 100), putting low layers past the camera's 1000 far
+        // plane — the floor vanished. A tiny offset keeps every layer
+        // near the map's z while preserving floor < walls ordering.
+        .insert(bevy_ecs_tiled::prelude::TiledMapLayerZOffset(0.001))
         .observe(on_map_loaded);
 }
 
@@ -194,27 +199,38 @@ pub const SPAWN_CLASS: &str = "spawn_point";
 pub const PLAYER_SPAWN_NAME: &str = "player_spawn";
 
 /// Name of the per-point budget property.
-pub const RAT_COUNT_PROP: &str = "rat_count";
+pub const COUNT_PROP: &str = "count";
 
-/// Budget for spawn points without a readable `rat_count` property.
-pub const DEFAULT_RAT_COUNT: u32 = 3;
+/// Name of the spawn-type property.
+pub const KIND_PROP: &str = "kind";
 
-/// One rat spawn point: where rats appear and how many are left.
+/// Budget for spawn points without a readable `count` property.
+pub const DEFAULT_COUNT: u32 = 3;
+
+/// What entity type a spawn point produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpawnKind {
+    #[default]
+    Rat,
+}
+
+/// One spawn point: what appears there and how many are left.
 #[derive(Resource, Debug)]
 pub struct SpawnPoints {
-    pub rat_spawns: Vec<RatSpawn>,
+    pub spawns: Vec<SpawnPoint>,
     pub player_start: Option<Vec2>,
 }
 
-/// A single rat spawn point's world position and remaining budget.
+/// A single spawn point's world position, type, and remaining budget.
 #[derive(Debug, Clone, Copy)]
-pub struct RatSpawn {
+pub struct SpawnPoint {
     pub pos: Vec2,
+    pub kind: SpawnKind,
     pub remaining: u32,
 }
 
 /// Reads spawn objects from the raw map data: on layers named
-/// `spawns`, class `spawn_point` objects become rat spawn points and
+/// `spawns`, class `spawn_point` objects become spawn points and
 /// the first object named `player_spawn` becomes the player's start.
 pub fn spawn_points_from(map: &bevy_ecs_tiled::prelude::tiled::Map) -> SpawnPoints {
     use bevy_ecs_tiled::prelude::tiled::{LayerType, PropertyValue};
@@ -222,7 +238,7 @@ pub fn spawn_points_from(map: &bevy_ecs_tiled::prelude::tiled::Map) -> SpawnPoin
         (map.width * map.tile_width) as f32,
         (map.height * map.tile_height) as f32,
     );
-    let mut out = SpawnPoints { rat_spawns: Vec::new(), player_start: None };
+    let mut out = SpawnPoints { spawns: Vec::new(), player_start: None };
     for layer in map.layers().filter(|layer| layer.name == SPAWNS_LAYER) {
         let objects = match layer.layer_type() {
             LayerType::Objects(objects) => objects,
@@ -236,13 +252,26 @@ pub fn spawn_points_from(map: &bevy_ecs_tiled::prelude::tiled::Map) -> SpawnPoin
             if obj.user_type != SPAWN_CLASS {
                 continue;
             }
-            let remaining = match obj.properties.get(RAT_COUNT_PROP) {
+            let remaining = match obj.properties.get(COUNT_PROP) {
                 Some(PropertyValue::IntValue(v)) => (*v).max(0) as u32,
                 Some(PropertyValue::FloatValue(v)) => (*v).max(0.0) as u32,
-                _ => DEFAULT_RAT_COUNT,
+                _ => DEFAULT_COUNT,
             };
-            out.rat_spawns.push(RatSpawn {
+            // Unknown kinds are skipped rather than defaulted so an
+            // authoring typo can't silently spawn the wrong entity.
+            let kind = match obj.properties.get(KIND_PROP) {
+                Some(PropertyValue::StringValue(s)) => match s.as_str() {
+                    "rat" => SpawnKind::Rat,
+                    other => {
+                        warn!("spawn point '{}': unknown kind '{other}', skipped", obj.name);
+                        continue;
+                    }
+                },
+                _ => SpawnKind::default(),
+            };
+            out.spawns.push(SpawnPoint {
                 pos: world_pos(map_px, obj.x, obj.y),
+                kind,
                 remaining,
             });
         }
@@ -391,25 +420,32 @@ mod tests {
     }
 
     /// A 3x2 fixture map (24x16 px) with a `spawns` object layer:
-    /// spawn_point rat_count=5 at (24,8); spawn_point without the
-    /// property at (8,8); an unclassed object named "other" at (8,24);
-    /// player_spawn at (40,24).
+    /// spawn_point count=5 kind=rat at (24,8); spawn_point without
+    /// properties at (8,8); a spawn_point with an unknown kind at (8,24);
+    /// an unclassed object named "other"; player_spawn at (40,24).
     const SPAWNS_FIXTURE_TMX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" orientation="orthogonal" width="3" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="5">
+<map version="1.10" orientation="orthogonal" width="3" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="6">
  <objectgroup id="1" name="spawns">
   <object id="1" name="spawn_a" type="spawn_point" x="24" y="8">
    <properties>
-    <property name="rat_count" type="int" value="5"/>
+    <property name="count" type="int" value="5"/>
+    <property name="kind" type="string" value="rat"/>
    </properties>
    <point x="0" y="0"/>
   </object>
   <object id="2" name="spawn_b" type="spawn_point" x="8" y="8">
    <point x="0" y="0"/>
   </object>
-  <object id="3" name="other" x="8" y="24">
+  <object id="3" name="spawn_x" type="spawn_point" x="8" y="24">
+   <properties>
+    <property name="kind" type="string" value="npc"/>
+   </properties>
    <point x="0" y="0"/>
   </object>
-  <object id="4" name="player_spawn" x="40" y="24">
+  <object id="4" name="other" x="8" y="24">
+   <point x="0" y="0"/>
+  </object>
+  <object id="5" name="player_spawn" x="40" y="24">
    <point x="0" y="0"/>
   </object>
  </objectgroup>
@@ -422,11 +458,13 @@ mod tests {
         // world = ((x - 24) * 6, (16 - y) * 6).
         let map = load_fixture("spawns", SPAWNS_FIXTURE_TMX);
         let sp = spawn_points_from(&map);
-        assert_eq!(sp.rat_spawns.len(), 2, "unclassed objects must be ignored");
-        assert_eq!(sp.rat_spawns[0].pos, Vec2::new(0.0, 48.0));
-        assert_eq!(sp.rat_spawns[0].remaining, 5);
-        assert_eq!(sp.rat_spawns[1].pos, Vec2::new(-96.0, 48.0), "asymmetric positions pin the y flip");
-        assert_eq!(sp.rat_spawns[1].remaining, DEFAULT_RAT_COUNT, "missing property falls back to the default");
+        assert_eq!(sp.spawns.len(), 2, "unclassed and unknown-kind objects must be ignored");
+        assert_eq!(sp.spawns[0].pos, Vec2::new(0.0, 48.0));
+        assert_eq!(sp.spawns[0].kind, SpawnKind::Rat);
+        assert_eq!(sp.spawns[0].remaining, 5);
+        assert_eq!(sp.spawns[1].pos, Vec2::new(-96.0, 48.0), "asymmetric positions pin the y flip");
+        assert_eq!(sp.spawns[1].kind, SpawnKind::Rat, "missing kind falls back to rat");
+        assert_eq!(sp.spawns[1].remaining, DEFAULT_COUNT, "missing property falls back to the default");
         assert_eq!(sp.player_start, Some(Vec2::new(96.0, -48.0)));
     }
 
@@ -450,10 +488,11 @@ mod tests {
             .load_tmx_map("assets/maps/arena.tmx")
             .unwrap();
         let sp = spawn_points_from(&map);
-        assert_eq!(sp.rat_spawns.len(), 2);
-        let mut budgets: Vec<u32> = sp.rat_spawns.iter().map(|p| p.remaining).collect();
+        assert_eq!(sp.spawns.len(), 4);
+        assert!(sp.spawns.iter().all(|p| p.kind == SpawnKind::Rat));
+        let mut budgets: Vec<u32> = sp.spawns.iter().map(|p| p.remaining).collect();
         budgets.sort_unstable();
-        assert_eq!(budgets, vec![3, 5]);
+        assert_eq!(budgets, vec![3, 4, 4, 6]);
         assert!(sp.player_start.is_some());
     }
 }
